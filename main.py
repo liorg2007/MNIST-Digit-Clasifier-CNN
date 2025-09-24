@@ -1,4 +1,6 @@
 import torch
+import argparse
+import sys
 from torch import nn
 import torch.nn.functional as F
 import torchvision
@@ -118,8 +120,104 @@ def train_model():
     torch.save(model.state_dict(), 'model_weights.pth')
     print("Done!")
 
+def load_and_preprocess_custom_digit(image_path, invert_colors=True):
+    # Load and convert to grayscale
+    image = Image.open(image_path).convert('L')
+    
+    # Invert colors if needed (MNIST has white digits on black background)
+    if invert_colors:
+        image = transforms.functional.invert(image)
+    
+    # Preprocessing pipeline
+    preprocess = transforms.Compose([
+        transforms.Resize((28, 28)),
+        transforms.ToTensor(),
+        transforms.Normalize((0.1307,), (0.3081,))
+    ])
+    
+    tensor = preprocess(image)
+    return tensor, image
+
+def predict_custom_digit(model, image_path, device='cpu', invert_colors=True):
+    # Load and preprocess image
+    img_tensor, original_img = load_and_preprocess_custom_digit(image_path, invert_colors)
+    
+    # Add batch dimension and move to device
+    img_tensor = img_tensor.unsqueeze(0).to(device)
+    
+    # Set model to evaluation mode
+    model.eval()
+    
+    with torch.no_grad():
+        # Get prediction
+        output = model(img_tensor)
+        predicted_class = torch.argmax(output, dim=1).item()
+        
+        # Get confidence
+        probabilities = torch.softmax(output, dim=1)
+        confidence = torch.max(probabilities).item()
+        
+        # Get all class probabilities
+        all_probs = probabilities.squeeze().cpu().numpy()
+    
+    return predicted_class, confidence, all_probs, img_tensor.squeeze().cpu()
+
+def predict_one_image(image_path):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = NeuralNetwork().to(device)  # Replace with your model
+    model.load_state_dict(torch.load('model_weights.pth', weights_only=True, map_location=device))
+
+    try:
+        # Predict digit
+        predicted_digit, confidence, all_probs, processed_img = predict_custom_digit(
+            model, image_path, device, invert_colors=True
+        )
+        # Visualize results
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+        
+        # Show processed image
+        ax1.imshow(processed_img, cmap='gray')
+        ax1.set_title(f'Processed Image\nPredicted: {predicted_digit}\nConfidence: {confidence:.2f}')
+        ax1.axis('off')
+        
+        # Show probability distribution
+        ax2.bar(range(10), all_probs)
+        ax2.set_xlabel('Digit Class')
+        ax2.set_ylabel('Probability')
+        ax2.set_title('Prediction Probabilities')
+        ax2.set_xticks(range(10))
+        
+        plt.tight_layout()
+        plt.show()
+        
+        print(f"Predicted digit: {predicted_digit}")
+        print(f"Confidence: {confidence:.4f}")
+        print("All probabilities:")
+        for i, prob in enumerate(all_probs):
+            print(f"  Digit {i}: {prob:.4f}")
+            
+    except FileNotFoundError:
+        print(f"Image file '{image_path}' not found!")
+    except Exception as e:
+        print(f"Error processing image: {e}")
+
+
 def main():
-    train_model()
+    parser = argparse.ArgumentParser(description="Train model or predict an image.")
+    parser.add_argument("--train", action="store_true", help="Train the model")
+    parser.add_argument("--predict", type=str, help="Path to an image to predict")
+
+    if len(sys.argv) == 1:
+        parser.print_help()
+        sys.exit(1)
+
+    args = parser.parse_args()
+
+    if args.train:
+        train_model()
+
+    if args.predict:
+        predict_one_image(args.predict)
 
 if __name__ == "__main__": 
     main()
