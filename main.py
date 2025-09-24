@@ -1,9 +1,9 @@
 import torch
 from torch import nn
+import torch.nn.functional as F
 import torchvision
 from torchvision.transforms import ToTensor
-from torch.utils.data import Dataset, DataLoader
-import torchvision.models as models
+from torch.utils.data import DataLoader
 import matplotlib.pyplot as plt
 import torchvision.transforms as transforms
 from PIL import Image
@@ -11,34 +11,45 @@ from PIL import Image
 
 MNIST_DATA_SET_PATH = "../MNISTDataset/"
 
+learning_rate = 1e-2
+batch_size = 64
+epochs = 10
+
 class NeuralNetwork(nn.Module):
     def __init__(self):
         super().__init__()
+        self.conv1 = nn.Conv2d(1, 32, kernel_size=3, padding=1)
+        self.conv2 = nn.Conv2d(32, 64, kernel_size=3, padding=1)
+        self.conv3 = nn.Conv2d(64, 128, kernel_size=3, padding=1)
+        self.pool = nn.MaxPool2d(2,2)
+
         self.flatten = nn.Flatten()
-        self.linear_relu_stack = nn.Sequential(
-            nn.Linear(28*28, 512),
-            nn.ReLU(),
-            nn.Linear(512, 512),
-            nn.ReLU(),
-            nn.Linear(512, 512),
-            nn.ReLU(),
-            nn.Linear(512, 10),
-        )
+        self.linear1 = nn.Linear(128*7*7, 512)
+        self.dropout = nn.Dropout(0.5)
+        self.linear2 = nn.Linear(512, 10)
 
     def forward(self, x):
+        # Two convolution layers
+        x = self.pool(F.relu(self.conv1(x)))
+        x= self.pool(F.relu(self.conv2(x)))
+        x = F.relu(self.conv3(x))
+
+        # Flatten the sample before passing to linear
         x = self.flatten(x)
-        logits = self.linear_relu_stack(x)
-        return logits
 
-learning_rate = 1e-3
-batch_size = 64
-epochs = 40
+        # The linear layers
+        x = F.relu(self.linear1(x))
+        x = self.dropout(x)
+        x = self.linear2(x)
 
-def train_loop(dataloader: DataLoader, model: NeuralNetwork, loss_fn: nn.CrossEntropyLoss, optimizer: torch.optim.SGD):
+        return x
+    
+def train_loop(dataloader: DataLoader, model: NeuralNetwork, loss_fn: nn.CrossEntropyLoss, optimizer: torch.optim.SGD, device):
     size = len(dataloader.dataset)
     model.train()
 
     for batch, (img, label) in enumerate(dataloader):
+        img, label = img.to(device), label.to(device)
         pred = model(img)
         loss = loss_fn(pred, label)
         
@@ -49,7 +60,7 @@ def train_loop(dataloader: DataLoader, model: NeuralNetwork, loss_fn: nn.CrossEn
             loss, current = loss.item(), batch * batch_size + len(img)
             print(f"loss: {loss:>7f}  [{current:>5d}/{size:>5d}]")
 
-def test_loop(dataloader, model, loss_fn):
+def test_loop(dataloader, model, loss_fn, device):
     model.eval()
     size = len(dataloader.dataset)
     num_batches = len(dataloader)
@@ -57,6 +68,7 @@ def test_loop(dataloader, model, loss_fn):
 
     with torch.no_grad():
         for X, y in dataloader:
+            X, y = X.to(device), y.to(device)
             pred = model(X)
             test_loss += loss_fn(pred, y).item()
             correct += (pred.argmax(1) == y).type(torch.float).sum().item()
@@ -86,16 +98,13 @@ def train_model():
     
     print("Loaded training and test data")
 
-    if torch.cuda.is_available():
-        device = "cuda"
-    else:
-        device = "cpu"
-
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    model = NeuralNetwork().to(device)
+    model = NeuralNetwork()
+    model.to(device)
 
-    loss_fn = nn.CrossEntropyLoss()
+    loss_fn = nn.CrossEntropyLoss(label_smoothing=0.1)
     optimizer = torch.optim.SGD(model.parameters(), lr=learning_rate)
 
     loss_fn = nn.CrossEntropyLoss()
@@ -103,8 +112,8 @@ def train_model():
 
     for t in range(epochs):
         print(f"Epoch {t+1}\n-------------------------------")
-        train_loop(train_data, model, loss_fn, optimizer)
-        test_loop(test_data, model, loss_fn)
+        train_loop(train_data, model, loss_fn, optimizer, device)
+        test_loop(test_data, model, loss_fn, device)
 
     torch.save(model.state_dict(), 'model_weights.pth')
     print("Done!")
