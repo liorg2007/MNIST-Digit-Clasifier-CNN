@@ -25,3 +25,16 @@ A 3-layer Convolutional Neural Network for handwritten digit recognition (28×28
 ```
 
 **Key Design**: Progressive feature extraction (simple→complex) with spatial reduction via pooling.
+
+## Usage
+
+```bash
+# Train model
+python main.py --train
+
+# Predict image
+python main.py --predict image.png
+
+# Show help
+python main.py
+```
